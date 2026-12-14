@@ -1,0 +1,136 @@
+"""Freeze checkpoints before reserving fresh scenarios, then evaluate matching policies."""  # Describe this operation for readers and help().
+
+import hashlib  # Make hashlib available for this file's calculations and workflow.
+import json  # Make json available for this file's calculations and workflow.
+import os  # Make os available for this file's calculations and workflow.
+from pathlib import Path  # Make Path available for this file's calculations and workflow.
+from driving_rl.analysis import paired_matrix, scenario_bootstrap_fixed_models  # Make paired_matrix, scenario_bootstrap_fixed_models available for this file's calculations and workflow.
+from .evaluation import evaluate, summarize  # Make evaluate, summarize available for this file's calculations and workflow.
+from .training import load_policy, source_manifest, save_json  # Make load_policy, source_manifest, save_json available for this file's calculations and workflow.
+
+
+def fingerprint(path):  # Define the fingerprint operation used by this workflow.
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()  # Return the result of hashlib.sha256(Path(path).read bytes()).hexdigest.
+
+
+def freeze(root, output, names, seeds, budgets, seed_start, episodes, registry):  # Resolve every checkpoint before reserving any new confirmation scenarios.
+    """Resolve every checkpoint before reserving any new confirmation scenarios."""  # Describe this operation for readers and help().
+    root, output, registry = Path(root).resolve(), Path(output).resolve(), Path(registry)  # Set root, output, registry to the result of Path(root).resolve, the result of Path(output).resolve, Path applied to registry.
+    if output.exists():  # Use this branch when the result of output.exists.
+        raise ValueError("A frozen protocol must have a new filename")  # Reject this invalid case instead of continuing with misleading experiment results.
+    if seed_start < 20000 or episodes < 1 or not budgets or not seeds or not names:  # Use this branch when seed start is below 20000 or episodes is below 1 or not budgets or not seeds or not names.
+        raise ValueError("Need confirmation seeds, positive episode count, and nonempty model lists")  # Reject this invalid case instead of continuing with misleading experiment results.
+    if len(set(names)) != len(names) or len(set(seeds)) != len(seeds) or len(set(budgets)) != len(budgets):  # Use this branch when the number of entries in set applied to names differs from the number of entries in names or the number of entries in set applied to seeds differs from the number of entries in seeds or the number of entries in set applied to budgets differs from the number of entries in budgets.
+        raise ValueError("Model names, seeds, and budgets must be unique")  # Reject this invalid case instead of continuing with misleading experiment results.
+    if any(budget < 1 for budget in budgets) or any(seed < 0 for seed in seeds):  # Use this branch when any applied to the environment-interaction budget is below 1 for each the environment-interaction budget in budgets or any applied to seed is below 0 for each seed in seeds.
+        raise ValueError("Budgets must be positive and model seeds nonnegative")  # Reject this invalid case instead of continuing with misleading experiment results.
+    jobs = []  # Set jobs to .
+    for name in names:  # Process each name from names.
+        for seed in seeds:  # Process each seed from seeds.
+            for budget in budgets:  # Process each the environment-interaction budget from budgets.
+                checkpoint = root / f"{name}_seed{seed}" / f"checkpoint_{budget}.pt"  # Set checkpoint to ((root divided by f'{name} seed{seed}') divided by f'checkpoint {budget}.pt').
+                if not checkpoint.exists():  # Use this branch when not the result of checkpoint.exists.
+                    raise ValueError(f"Missing budget checkpoint: {checkpoint}")  # Reject this invalid case instead of continuing with misleading experiment results.
+                learner, saved = load_policy(checkpoint)  # Set learner, saved to load policy applied to checkpoint.
+                if saved["step"] != budget or saved["config"]["name"] != name or saved["config"]["seed"] != seed:  # Use this branch when the entries of saved selected by 'step' differs from the environment-interaction budget or the entries of the entries of saved selected by 'config' selected by 'name' differs from name or the entries of the entries of saved selected by 'config' selected by 'seed' differs from seed.
+                    raise ValueError("A checkpoint does not match its assigned experiment")  # Reject this invalid case instead of continuing with misleading experiment results.
+                if saved["sources"] != source_manifest():  # Use this branch when the entries of saved selected by 'sources' differs from the result of source manifest.
+                    raise ValueError("Freeze requires models generated by the current study implementation")  # Reject this invalid case instead of continuing with misleading experiment results.
+                selectors = [("trained", saved["config"]["behavior_alpha"], None)]  # Set selectors to 'trained', the entries of the entries of saved selected by 'config' selected by 'behavior_alpha', None.
+                if saved["config"]["algorithm"] in ("qrdqn", "iqn"):  # Use this branch when the entries of the entries of saved selected by 'config' selected by 'algorithm' belongs to 'qrdqn', 'iqn'.
+                    selectors.append(("mean" if selectors[0][1] < 1 else "tail25", 1.0 if selectors[0][1] < 1 else 0.25, None))  # Add 'mean' when selectors[0][1] is below 1, otherwise 'tail25', 1.0 when selectors[0][1] is below 1, otherwise 0.25, none to selectors.
+                if name in ("ddqn", "qr_mean"):  # Use this branch when name belongs to 'ddqn', 'qr_mean'.
+                    selectors.append(("governed", 1.0, 25.0))  # Add 'governed', 1.0, 25.0 to selectors.
+                for selector, alpha, cap in selectors:  # Process each selector, the fraction of low-return predictions used to score actions, cap from selectors.
+                    jobs.append({"name": name, "training_seed": seed, "budget": budget,  # Add the named settings or measurements assembled below to jobs.
+                                 "selector": selector, "alpha": alpha, "speed_cap": cap,  # Record 'selector' as selector.
+                                 "checkpoint": str(checkpoint), "sha256": fingerprint(checkpoint)})  # Record 'checkpoint' as checkpoint as a text value.
+    lock = registry.with_suffix(".lock")  # Set lock to registry.with suffix applied to '.lock'.
+    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)  # Set descriptor to os.open applied to lock, ((os.O CREAT combined with os.O EXCL) combined with os.O WRONLY).
+    os.close(descriptor)  # Os.close applied to descriptor.
+    try:  # Run this work with the error handling or resource cleanup specified below.
+        usage = json.loads(registry.read_text())  # Set usage to json.loads applied to the result of registry.read text.
+        if seed_start < usage["next_untouched_confirmation_seed"]:  # Use this branch when seed start is below the entries of usage selected by 'next_untouched_confirmation_seed'.
+            raise ValueError("These scenario IDs are already used or reserved")  # Reject this invalid case instead of continuing with misleading experiment results.
+        protocol = {"format": "extended-confirmation-v1", "sources": source_manifest(), "registry": str(registry.resolve()),  # Set protocol to the named settings or measurements assembled below.
+                    "seed_start": seed_start, "episodes": episodes, "densities": [1.0, 1.25, 1.5, 2.0, 2.5],  # Record 'seed_start' as seed start.
+                    "jobs": jobs, "primary_budget": max(budgets),  # Record 'jobs' as jobs.
+                    "primary": "qr_cautious/trained minus ddqn/governed collision rate at density 1",  # Record 'primary' as the report text.
+                    "primary_rule": "Upper endpoint of conditional 95% paired scenario interval below zero; report speed difference alongside it.",  # Record 'primary_rule' as the report text.
+                    "secondary": "Other policies, densities, selectors, budgets, and density ablations are exploratory; no multiple-comparison correction.",  # Record 'secondary' as the report text.
+                    "scope": "Intervals condition on these trained models. Three model seeds do not establish new-training reliability."}  # Record 'scope' as the report text.
+        seal = hashlib.sha256((json.dumps(protocol, indent=2, allow_nan=False) + "\n").encode()).hexdigest()  # Set seal to the result of hashlib.sha256((json.dumps(protocol, indent=2, allow nan=False) + '\n').encode()).hexdigest.
+        usage.setdefault("reserved_extended_blocks", []).append({"start": seed_start, "end": seed_start + episodes - 1,  # Add the named settings or measurements assembled below to usage.setdefault applied to 'reserved_extended_blocks', .
+                                                                  "protocol": str(output), "protocol_sha256": seal})  # Record 'protocol' as output as a text value.
+        usage["next_untouched_confirmation_seed"] = seed_start + episodes  # Set the entries of usage selected by 'next_untouched_confirmation_seed' to (seed start plus episodes).
+        save_json(registry, usage)  # Reserve first: a crash before protocol writing may waste seeds, but cannot label them fresh twice.
+        save_json(output, protocol)  # Save the following results/settings as json: output, protocol.
+    finally:  # Always release resources here, including after an error or interruption.
+        lock.unlink()  # The result of lock.unlink.
+    return protocol  # Return protocol.
+
+
+def evaluate_protocol(protocol_path, output):  # Reuse only evaluations whose complete protocol and checkpoint identity still match.
+    """Reuse only evaluations whose complete protocol and checkpoint identity still match."""  # Describe this operation for readers and help().
+    protocol_path, output = Path(protocol_path), Path(output)  # Set protocol path, output to Path applied to protocol path, Path applied to output.
+    protocol = json.loads(protocol_path.read_text())  # Set protocol to json.loads applied to the result of protocol path.read text.
+    if protocol["format"] != "extended-confirmation-v1" or protocol["sources"] != source_manifest():  # Use this branch when the entries of protocol selected by 'format' differs from 'extended-confirmation-v1' or the entries of protocol selected by 'sources' differs from the result of source manifest.
+        raise ValueError("The frozen protocol does not match this executable study")  # Reject this invalid case instead of continuing with misleading experiment results.
+    output.mkdir(parents=True, exist_ok=True)  # The result of output.mkdir.
+    protocol_hash = fingerprint(protocol_path)  # Set protocol hash to fingerprint applied to protocol path.
+    registry = json.loads(Path(protocol["registry"]).read_text())  # Set registry to json.loads applied to the result of Path(protocol['registry']).read text.
+    reservations = registry.get("reserved_extended_blocks", [])  # Set reservations to registry.get applied to 'reserved_extended_blocks', .
+    matching = [row for row in reservations if row["protocol"] == str(protocol_path.resolve())]  # Set matching to row for each row in reservations, keeping only cases where the entries of row selected by 'protocol' equals the result of protocol path.resolve as a text value.
+    if len(matching) != 1 or matching[0]["protocol_sha256"] != protocol_hash:  # Use this branch when the number of entries in matching differs from 1 or the entries of the entries of matching selected by 0 selected by 'protocol_sha256' differs from protocol hash.
+        raise ValueError("The reserved confirmation protocol was changed or is not sealed")  # Reject this invalid case instead of continuing with misleading experiment results.
+    for job in protocol["jobs"]:  # Process each job from the entries of protocol selected by 'jobs'.
+        if fingerprint(job["checkpoint"]) != job["sha256"]:  # Use this branch when fingerprint applied to the entries of job selected by 'checkpoint' differs from the entries of job selected by 'sha256'.
+            raise ValueError("A frozen checkpoint changed")  # Reject this invalid case instead of continuing with misleading experiment results.
+        path = output / f'{job["name"]}_{job["selector"]}_{job["budget"]}_seed{job["training_seed"]}.json'  # Set path to (output divided by f"{job['name']} {job['selector']} {job['budget']} seed{job['training seed']}.json").
+        provenance = {"protocol_sha256": protocol_hash, **job}  # Set provenance to the named settings or measurements assembled below.
+        if path.exists():  # Use this branch when the result of path.exists.
+            saved = json.loads(path.read_text())  # Set saved to json.loads applied to the result of path.read text.
+            required = {(d, s) for d in protocol["densities"] for s in range(protocol["seed_start"], protocol["seed_start"] + protocol["episodes"])}  # Set required to d, s for each d in the entries of protocol selected by 'densities'.
+            actual = {(row["density"], row["seed"]) for row in saved["episodes"]}  # Set actual to the entries of row selected by 'density', the entries of row selected by 'seed' for each row in the entries of saved selected by 'episodes'.
+            if saved["provenance"] != provenance or required != actual or len(saved["episodes"]) != len(required):  # Use this branch when the entries of saved selected by 'provenance' differs from provenance or required differs from actual or the number of entries in the entries of saved selected by 'episodes' differs from the number of entries in required.
+                raise ValueError("A cached evaluation has different settings or incomplete cases")  # Reject this invalid case instead of continuing with misleading experiment results.
+        else:  # Handle the alternative when the earlier condition (the result of path.exists) is false.
+            learner, _ = load_policy(job["checkpoint"])  # Set learner, the unused result to load policy applied to the entries of job selected by 'checkpoint'.
+            rows = evaluate(learner, protocol["densities"], protocol["seed_start"], protocol["episodes"], job["alpha"], job["speed_cap"])  # Set rows to evaluate applied to learner, the entries of protocol selected by 'densities', the entries of protocol selected by 'seed_start', the entries of protocol selected by 'episodes', the entries of job selected by 'alpha', the entries of job selected by 'speed_cap'.
+            save_json(path, {"provenance": provenance, "episodes": rows, "summary": summarize(rows)})  # Save the following results/settings as json: path, the named settings or measurements assembled below.
+        print(f'Evaluated {path.name}', flush=True)  # Print applied to f'evaluated {path.name}'.
+    return summarize_protocol(protocol_path, output)  # Return summarize protocol applied to protocol path, output.
+
+
+def summarize_protocol(protocol_path, output):  # Define the summarize protocol operation used by this workflow.
+    protocol = json.loads(Path(protocol_path).read_text())  # Set protocol to json.loads applied to the result of Path(protocol path).read text.
+    groups = {}  # Set groups to the named settings or measurements assembled below.
+    for job in protocol["jobs"]:  # Process each job from the entries of protocol selected by 'jobs'.
+        path = Path(output) / f'{job["name"]}_{job["selector"]}_{job["budget"]}_seed{job["training_seed"]}.json'  # Set path to (Path applied to output divided by f"{job['name']} {job['selector']} {job['budget']} seed{job['training seed']}.json").
+        key = f'{job["name"]}/{job["selector"]}/{job["budget"]}'  # Set key to f"{job['name']}/{job['selector']}/{job['budget']}".
+        groups.setdefault(key, []).append(json.loads(path.read_text()))  # Add json.loads applied to the result of path.read text to groups.setdefault applied to key, .
+    summaries = {}  # Set summaries to the named settings or measurements assembled below.
+    for key, evaluations in groups.items():  # Process each key, evaluations from the result of groups.items.
+        per_seed = [item["summary"] for item in evaluations]  # Average model-specific summaries; keep individual seeds available rather than hiding them.
+        aggregate = []  # Set aggregate to .
+        for index, density in enumerate(protocol["densities"]):  # Process each index, the traffic-density setting from enumerate applied to the entries of protocol selected by 'densities'.
+            row = {"density": density, "training_seeds": len(evaluations)}  # Set row to the named settings or measurements assembled below.
+            for metric in ["crash_rate", "mean_return", "mean_speed_m_s", "worst_10_percent_mean_return", "mean_distance_m"]:  # Process each metric from 'crash_rate', 'mean_return', 'mean_speed_m_s', 'worst_10_percent_mean_return', 'mean_distance_m'.
+                row[metric] = sum(items[index][metric] for items in per_seed) / len(per_seed)  # Set the entries of row selected by metric to (sum applied to the entries of items[index] selected by metric for each items in per seed divided by the number of entries in per seed).
+            aggregate.append(row)  # Add row to aggregate.
+        summaries[key] = {"aggregate": aggregate, "per_seed": per_seed}  # Set the entries of summaries selected by key to the named settings or measurements assembled below.
+    budget = protocol["primary_budget"]  # Set the environment-interaction budget to the entries of protocol selected by 'primary_budget'.
+    left_key, right_key = f"qr_cautious/trained/{budget}", f"ddqn/governed/{budget}"  # Set left key, right key to f'qr cautious/trained/{budget}', f'ddqn/governed/{budget}'.
+    primary = {"status": "unavailable", "reason": "Both primary policy groups must be present."}  # Set primary to the named settings or measurements assembled below.
+    if left_key in groups and right_key in groups:  # Use this branch when left key belongs to groups and right key belongs to groups.
+        primary = {}  # Set primary to the named settings or measurements assembled below.
+        for metric in ["crashed", "mean_speed_m_s"]:  # Process each metric from 'crashed', 'mean_speed_m_s'.
+            _, differences = paired_matrix(groups[left_key], groups[right_key], 1.0, metric)  # Set the unused result, differences to paired matrix applied to the entries of groups selected by left_key, the entries of groups selected by right_key, 1.0, metric.
+            primary[metric] = scenario_bootstrap_fixed_models(differences)  # Set the entries of primary selected by metric to scenario bootstrap fixed models applied to differences.
+        primary["criterion_met"] = primary["crashed"]["conditional_95_percent_interval"][1] < 0  # Set the entries of primary selected by 'criterion_met' to the entries of the entries of the entries of primary selected by 'crashed' selected by 'conditional_95_percent_interval' selected by 1 is below 0.
+        primary["scope"] = protocol["scope"]  # Set the entries of primary selected by 'scope' to the entries of protocol selected by 'scope'.
+    result = {"protocol": protocol, "groups": summaries, "primary": primary}  # Set result to the named settings or measurements assembled below.
+    save_json(Path(output) / "summary.json", result)  # Save the following results/settings as json: the path to 'summary.json' inside path applied to output, result.
+    from .comparison_report import write_comparison  # Make write_comparison available for this file's calculations and workflow.
+    write_comparison(result, groups, output)  # Write comparison applied to result, groups, output.
+    return result  # Return result.

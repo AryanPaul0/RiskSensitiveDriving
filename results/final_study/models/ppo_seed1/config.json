@@ -1,0 +1,72 @@
+{
+  "name": "ppo",
+  "algorithm": "ppo",
+  "seed": 1,
+  "steps": 300000,
+  "observation_dim": 40,
+  "n_actions": 5,
+  "hidden": 128,
+  "quantiles": 32,
+  "cosines": 64,
+  "gamma": 0.9,
+  "learning_rate": 0.0003,
+  "buffer_size": 30000,
+  "batch_size": 64,
+  "learning_starts": 500,
+  "train_frequency": 1,
+  "target_interval": 250,
+  "exploration_steps": 12000,
+  "final_epsilon": 0.05,
+  "densities": [
+    1.0,
+    1.5,
+    2.0
+  ],
+  "double": true,
+  "behavior_alpha": 1.0,
+  "target_alpha": 1.0,
+  "rollout_steps": 256,
+  "gae_lambda": 0.95,
+  "ppo_epochs": 4,
+  "clip_ratio": 0.2,
+  "entropy_coefficient": 0.01,
+  "value_coefficient": 0.5,
+  "max_grad_norm": 0.5,
+  "checkpoint_interval": 10000,
+  "eval_interval": 10000,
+  "eval_episodes": 5,
+  "eval_seed_start": 14000,
+  "eval_densities": [
+    1.0,
+    1.5,
+    2.0,
+    2.5
+  ],
+  "reward_collision": -2.0,
+  "reward_speed": 0.4,
+  "execution_device": "cuda",
+  "continuation": {
+    "kind": "portable_continuation",
+    "boundary_step": 120000,
+    "origin_sha256": "72195171038340be4d8b18ed40d4b39da5a59044b3c52c6b8d04933c1b90ce91",
+    "origin_versions": {
+      "python": "3.13.16",
+      "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "torch": "2.14.1+cu130",
+      "numpy": "2.1.3",
+      "gymnasium": "1.2.0",
+      "highway-env": "1.12.1"
+    },
+    "kaggle_versions": {
+      "python": "3.13.16",
+      "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+      "torch": "2.11.0+cu130",
+      "numpy": "2.1.3",
+      "gymnasium": "1.2.0",
+      "highway-env": "1.12.1"
+    },
+    "device": "cuda",
+    "post_migration_torch_seed": 727977934,
+    "not_bitwise_equivalent": true
+  }
+}
